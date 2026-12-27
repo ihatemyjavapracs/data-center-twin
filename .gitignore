@@ -1,0 +1,9 @@
+local/
+__pycache__/
+.pytest_cache/
+.venv/
+.terraform/
+*.tfstate*
+*.tfvars*
+!example.tfvars
+build/

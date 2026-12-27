@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data center twin (simulated)</title>
+<style>
+  :root { --paper:#f5efe0; --card:#fbf7ec; --ink:#2d3a45; --soft:#5d6771; --cool:#3f7f95; --warm:#b4531f; --hot:#a3231f; --line:#c9bea5; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--paper); color:var(--ink); font:17px/1.5 Georgia,"Iowan Old Style",serif }
+  main { max-width:1060px; margin:auto; padding:24px 20px 48px }
+  h1 { font-size:clamp(1.5rem,4vw,2.1rem); line-height:1.2; margin:0; font-weight:normal }
+  h2 { font-size:1.15rem; margin:28px 0 8px; font-weight:normal }
+  .tag { color:var(--soft); margin:4px 0 18px }
+  #alert { border:2px solid var(--ink); background:var(--card); padding:12px 16px; min-height:76px }
+  #alert strong { display:block; font-size:1.15rem }
+  #alert[data-level=warning] { border-color:var(--warm); border-width:3px }
+  #alert[data-level=critical] { border-color:var(--hot); border-width:5px }
+  #alert[data-level=quiet] { border-style:dashed }
+  svg { display:block; width:100%; height:auto; margin:16px 0 8px }
+  svg text { font-family:inherit; fill:var(--ink) }
+  .controls { display:flex; flex-wrap:wrap; gap:12px 18px; align-items:center }
+  button { font:inherit; color:var(--card); background:var(--ink); border:2px solid var(--ink); padding:10px 20px; min-height:46px; cursor:pointer }
+  button:hover:not(:disabled) { background:#44535f }
+  button:focus-visible { outline:3px solid var(--cool); outline-offset:3px }
+  button:disabled { background:transparent; color:var(--soft); border-color:var(--line); cursor:default }
+  #drill { flex:1 1 260px; margin:0 }
+  ul { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(5,1fr); gap:8px }
+  li { background:var(--card); border:1px solid var(--line); padding:8px 10px; line-height:1.35 }
+  li b { display:block; font-size:1.2rem; font-weight:normal; font-variant-numeric:tabular-nums }
+  li[data-level=warning] { border:2px solid var(--warm) } li[data-level=critical] { border:3px solid var(--hot) }
+  li span { color:var(--soft); font-size:.88rem }
+  .cool,.warmair { fill:none; stroke-width:3; stroke-linecap:round; stroke-dasharray:3 13; animation:flow 1.4s linear infinite }
+  .cool { stroke:var(--cool) } .warmair { stroke:var(--warm) }
+  .fan { transform-box:fill-box; transform-origin:center; animation:spin 2.5s linear infinite }
+  .failed .fan { animation:none } .failed .cool { opacity:0 }
+  .stale .cool,.stale .warmair,.stale .fan { animation-play-state:paused } .stale { opacity:.55 }
+  .cross { display:none } .failed .cross { display:inline }
+  .heat,.fillrack { transition:fill-opacity 2s }
+  @keyframes flow { to { stroke-dashoffset:-16 } }
+  @keyframes spin { to { transform:rotate(360deg) } }
+  @media (max-width:640px) { ul { grid-template-columns:repeat(2,1fr) } main { padding:18px 14px 40px } }
+  @media (prefers-reduced-motion:reduce) { .cool,.warmair,.fan { animation:none } .heat,.fillrack { transition:none } }
+</style>
+</head>
+<body>
+<main>
+  <h1>A small data center, cut open</h1>
+  <p class="tag">10 racks. All data is simulated. <span id="time"></span></p>
+
+  <div id="alert" role="status" data-level="quiet"><strong>Loading</strong>Waiting for the first readings.</div>
+  <div id="picture"></div>
+
+  <div class="controls">
+    <button id="act" disabled>Fail the cooling</button>
+    <p id="drill">Cooling unit 1 cools racks 1 to 5. Unit 2 cools racks 6 to 10.</p>
+  </div>
+
+  <h2>Temperature at each rack</h2>
+  <ul id="racks"><li>No readings yet</li></ul>
+</main>
+
+<script>
+const LIMIT = 32, REFRESH_MS = 5000;
+const WORDS = { ok: ["✓", "Normal"], warning: ["▲", "Heating up"], critical: ["✕", "Too hot"], sensor: ["?", "Sensor fault"] };
+const $ = id => document.getElementById(id);
+
+// The passcode arrives after the # in the address, then moves out of sight.
+if (location.hash.length > 1) {
+  sessionStorage.setItem("passcode", location.hash.slice(1));
+  history.replaceState(null, "", location.pathname);
+}
+
+let stopped = false, lastGood = null, drill = null, busy = false;
+
+async function ask(path, body) {
+  const answer = await fetch(path, {
+    method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+    headers: { "x-passcode": sessionStorage.getItem("passcode") || "" }, signal: AbortSignal.timeout(8000) });
+  const data = await answer.json();
+  if (!answer.ok) throw Object.assign(new Error(data.error), { status: answer.status });
+  return data;
+}
+
+// ---------------------------------------------------------------- the drawing
+function rackX(i) { return 176 + i * 62 + (i > 4 ? 40 : 0); }
+
+function draw() {
+  const racks = Array.from({ length: 10 }, (_, i) => {
+    const x = rackX(i);
+    const slots = Array.from({ length: 9 }, (_, s) =>
+      `<path d="M${x + 6} ${228 + s * 15}h38M${x + 38} ${234 + s * 15}h4" stroke="#2d3a45" stroke-width="1"/>`).join("");
+    return `<rect class="heat" x="${x - 6}" y="152" width="62" height="226" fill="url(#rise)" fill-opacity="0"/>
+      <rect x="${x}" y="214" width="50" height="160" fill="#fbf7ec" stroke="#2d3a45" stroke-width="2"/>
+      <rect class="fillrack" x="${x}" y="214" width="50" height="160" fill="#c4572a" fill-opacity="0"/>${slots}
+      <text class="mark" x="${x + 25}" y="205" text-anchor="middle" font-size="17"></text>
+      <text class="deg" x="${x + 25}" y="184" text-anchor="middle" font-size="15"></text>
+      <text x="${x + 25}" y="396" text-anchor="middle" font-size="14">${i + 1}</text>`;
+  }).join("");
+  const unit = (n, x) => `<rect x="${x}" y="206" width="88" height="168" fill="#dfe6e2" stroke="#2d3a45" stroke-width="2"/>
+      <circle cx="${x + 44}" cy="256" r="32" fill="#fbf7ec" stroke="#2d3a45" stroke-width="2"/>
+      <g class="fan"><circle cx="${x + 44}" cy="256" r="28" fill="none"/>${[0, 90, 180, 270].map(a =>
+        `<path d="M${x + 44} 256q12 -10 4 -26q-14 6 -4 26" fill="#3f7f95" stroke="#2d3a45" transform="rotate(${a} ${x + 44} 256)"/>`).join("")}</g>
+      <path d="M${x + 12} 306h64M${x + 12} 318h64M${x + 12} 330h64" stroke="#2d3a45"/>
+      <text x="${x + 44}" y="358" text-anchor="middle" font-size="14">Cooling ${n}</text>
+      <path class="cross" d="M${x + 14} 226l60 60m0 -60l-60 60" stroke="#a3231f" stroke-width="7" stroke-linecap="round"/>`;
+  const air = (from, ids) => ids.map(i => {
+    const x = rackX(i) + 25;
+    return `<path class="cool" d="M${from} 376V416H${x}V402"/>
+      <path class="warmair" d="M${x} 168V152H${from}V200"/>`;
+  }).join("");
+  $("picture").innerHTML = `<svg viewBox="0 0 1000 560" role="img" aria-label="Cutaway of a building with 10 racks between two cooling units. The list below gives every temperature.">
+    <defs>
+      <linearGradient id="rise" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#d8783a" stop-opacity=".15"/><stop offset=".6" stop-color="#cf5b2c"/><stop offset="1" stop-color="#cf5b2c" stop-opacity=".25"/></linearGradient>
+      <pattern id="earth" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V14" stroke="#a8987a" stroke-width="2"/></pattern>
+    </defs>
+    <path d="M0 446H1000V560H0Z" fill="url(#earth)" opacity=".55"/>
+    <path d="M30 120L60 84H940L970 120Z" fill="#cfd8d3" stroke="#2d3a45" stroke-width="2.5"/>
+    ${[130, 760].map(x => `<g stroke="#2d3a45" stroke-width="2"><rect x="${x}" y="44" width="110" height="40" fill="#e6dcc2"/>
+      <path d="M${x + 14} 44v-10h82v10M${x + 12} 56h86M${x + 12} 66h86M${x + 12} 76h86" fill="none"/></g>`).join("")}
+    <text x="500" y="70" text-anchor="middle" font-size="15">Heat leaves through the roof units</text>
+    <rect x="42" y="120" width="916" height="326" fill="#fffaf0" stroke="#2d3a45" stroke-width="3"/>
+    <path d="M42 408H958" stroke="#2d3a45" stroke-width="2"/>
+    ${Array.from({ length: 30 }, (_, i) => `<path d="M${58 + i * 30} 408V446" stroke="#c9bea5" stroke-width="2"/>`).join("")}
+    <g id="left">${unit(1, 60)}${air(104, [0, 1, 2, 3, 4])}</g>
+    <g id="right">${unit(2, 852)}${air(896, [5, 6, 7, 8, 9])}</g>
+    ${racks}
+    <path d="M300 446V476M700 446V476" stroke="#2d3a45" stroke-width="6"/>
+    <rect x="250" y="476" width="500" height="64" fill="#eee3c8" stroke="#2d3a45" stroke-width="2.5"/>
+    ${[270, 326, 622, 678].map(x => `<rect x="${x}" y="488" width="46" height="40" fill="#fbf7ec" stroke="#2d3a45" stroke-width="1.5"/><path d="M${x + 26} 493l-9 16h9l-5 14 13 -19h-9l6 -11z" fill="#c79a2e" stroke="#2d3a45"/>`).join("")}
+    <text x="497" y="514" text-anchor="middle" font-size="16">Power room</text>
+    <text x="500" y="437" text-anchor="middle" font-size="14" fill="#3f7f95">Cool air travels under the floor</text>
+    <text x="500" y="141" text-anchor="middle" font-size="14">Warm air returns along the ceiling</text>
+  </svg>`;
+}
+
+// ---------------------------------------------------------------- putting readings on the page
+function say(level, title, text) {
+  const box = $("alert");
+  if (box.dataset.said === level + title + text) return;       // do not repeat it to screen readers
+  box.dataset.said = level + title + text;
+  box.dataset.level = level;
+  box.replaceChildren(Object.assign(document.createElement("strong"), { textContent: title }), text);
+}
+
+function names(levels, wanted) {
+  const list = levels.flatMap((l, i) => l === wanted ? [i + 1] : []);
+  return (list.length > 1 ? "Racks " : "Rack ") + (list.length > 1 ? list.slice(0, -1).join(", ") + " and " : "") + list.at(-1);
+}
+
+function showRacks(rows, levels) {
+  const svg = $("picture");
+  const items = rows.map(([temp], i) => {
+    const [mark, word] = WORDS[levels[i]], known = temp !== null;
+    const heat = known ? Math.min(1, Math.max(0, (temp - 24) / (LIMIT - 24))) : 0;
+    svg.querySelectorAll(".mark")[i].textContent = mark;
+    svg.querySelectorAll(".deg")[i].textContent = known ? temp.toFixed(1) + "°" : "–";
+    svg.querySelectorAll(".heat")[i].style.fillOpacity = heat * 0.75;
+    svg.querySelectorAll(".fillrack")[i].style.fillOpacity = heat * 0.6;
+    const item = document.createElement("li");
+    item.dataset.level = levels[i];
+    item.innerHTML = `Rack ${i + 1}<b>${known ? temp.toFixed(1) + " °C" : "No reading"}</b><span>${mark} ${word}</span>`;
+    return item;
+  });
+  $("racks").replaceChildren(...items);
+}
+
+const seconds = (a, b) => { const s = Math.round(b - a); return s < 120 ? `${s} seconds` : `${Math.round(s / 60)} minutes`; };
+
+function showDrill(state) {
+  const running = drill && !drill.recovered && !drill.cancelled;
+  const cooling = drill && drill.kind === "cooling";
+  $("left").classList.toggle("failed", Boolean(running && cooling && drill.started && !drill.repaired));
+  const button = $("act");
+  button.textContent = running && cooling && !drill.repaired ? "Repair the cooling" : "Fail the cooling";
+  button.disabled = busy || state !== "live" || Boolean(running && (!cooling || !drill.started || drill.repair_asked));
+  if (!cooling || (drill.cancelled && !drill.started)) return;
+  let text;
+  if (drill.recovered) text = `Repaired. All warnings cleared ${seconds(drill.repaired, drill.recovered)} after the repair. Warm racks keep cooling for a few more minutes.`;
+  else if (drill.cancelled) text = "The simulator stopped before this drill finished.";
+  else if (drill.repaired) text = "Cooling unit 1 is running again. The racks are cooling down.";
+  else if (drill.repair_asked) text = "Repair ordered. It starts within 30 seconds.";
+  else if (drill.detected) text = `Cooling unit 1 has failed. The warning came ${seconds(drill.started, drill.detected)} after the failure.`;
+  else if (drill.started) text = "Cooling unit 1 has failed. Waiting for the system to notice.";
+  else text = "Failure ordered. It starts within 30 seconds.";
+  $("drill").textContent = text;
+}
+
+async function refresh() {
+  try {
+    const data = await ask("/building"), hall = data.halls.A;
+    lastGood = new Date();
+    drill = hall.drill;
+    stopped = hall.state === "stopped";
+    $("time").textContent = "Updated " + lastGood.toLocaleTimeString() + ".";
+    $("picture").classList.toggle("stale", hall.state !== "live");
+    if (hall.latest) showRacks(hall.latest.rows, hall.status.levels);
+    showDrill(hall.state);
+    const levels = hall.status ? hall.status.levels : [];
+    if (hall.state === "no data") say("quiet", "No readings yet", "The simulator sends its first readings about a minute after it starts.");
+    else if (hall.state === "stopped") say("quiet", "The simulator has stopped", "These are the last readings. Start the simulator again to continue.");
+    else if (hall.state === "offline") say("quiet", "The building has gone quiet", "No readings for over a minute. The temperatures shown are old.");
+    else if (levels.includes("critical")) say("critical", "✕ Overheating", `${names(levels, "critical")} reached ${LIMIT} °C, the safe limit.`);
+    else if (levels.includes("warning")) say("warning", "▲ Overheating ahead",
+      `${names(levels, "warning")} ${levels.filter(l => l === "warning").length > 1 ? "are" : "is"} heating up. At this rate the first could reach ${LIMIT} °C in about ${Math.max(1, Math.round(hall.status.minutes_left))} min.`);
+    else if (levels.includes("sensor")) say("warning", "? Sensor fault", `${names(levels, "sensor")} sent no usable temperature.`);
+    else say("ok", "✓ All racks are normal", `Every rack is below ${LIMIT} °C and none is heading towards it.`);
+  } catch (error) {
+    $("picture").classList.add("stale");
+    $("act").disabled = true;
+    if (stopped) return;          // the demo ended normally, so keep that message
+    if (error.status === 401) say("quiet", "This page needs its passcode", "Open the full address that was printed in PowerShell.");
+    else say("quiet", "Can't reach the backend", lastGood
+      ? `Showing readings from ${lastGood.toLocaleTimeString()}. Trying again every 5 seconds.` : "Check that the demo is still running in PowerShell. Trying again every 5 seconds.");
+  }
+}
+
+$("act").addEventListener("click", async () => {
+  const repairing = drill && !drill.recovered && !drill.cancelled;
+  busy = true;
+  $("act").disabled = true;
+  try {
+    await ask(repairing ? "/repair" : "/drill", repairing ? { hall: "A" } : { hall: "A", kind: "cooling" });
+  } catch (error) {
+    $("drill").textContent = "That did not work: " + (error.message || "no answer") + ".";
+  }
+  busy = false;
+  refresh();
+});
+
+async function loop() { if (!document.hidden) await refresh(); setTimeout(loop, REFRESH_MS); }
+draw();
+loop();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>
