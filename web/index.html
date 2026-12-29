@@ -61,6 +61,8 @@
 </main>
 
 <script>
+// Empty means "the same place this page came from". The demo fills it in when the backend is on AWS.
+const API = "";
 const LIMIT = 32, REFRESH_MS = 5000;
 const WORDS = { ok: ["✓", "Normal"], warning: ["▲", "Heating up"], critical: ["✕", "Too hot"], sensor: ["?", "Sensor fault"] };
 const $ = id => document.getElementById(id);
@@ -74,7 +76,7 @@ if (location.hash.length > 1) {
 let stopped = false, lastGood = null, drill = null, busy = false;
 
 async function ask(path, body) {
-  const answer = await fetch(path, {
+  const answer = await fetch(API + path, {
     method: body ? "POST" : "GET", body: body && JSON.stringify(body),
     headers: { "x-passcode": sessionStorage.getItem("passcode") || "" }, signal: AbortSignal.timeout(8000) });
   const data = await answer.json();

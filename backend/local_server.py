@@ -14,6 +14,7 @@ from backend.storage import MemoryStore
 from tools.make_secrets import load_secrets, sha256
 
 
+AWS_API = ""      # set by the demo when the backend is on AWS
 PAGE = Path(__file__).resolve().parent.parent / "web" / "index.html"
 
 
@@ -24,7 +25,10 @@ class Handler(BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         length = int(self.headers.get("content-length") or 0)
         if self.command == "GET" and parts.path == "/":
-            return self.send(200, "text/html; charset=utf-8", PAGE.read_bytes())
+            return self.send(200, "text/html; charset=utf-8", PAGE.read_text(encoding="utf-8")
+                             .replace('const API = "";', f"const API = {json.dumps(AWS_API)};").encode())
+        if AWS_API:
+            return self.send(404, "text/plain", b"The backend is on AWS.")
         event = {
             "headers": {k.lower(): v for k, v in self.headers.items()},
             "body": self.rfile.read(length).decode() if length else None,

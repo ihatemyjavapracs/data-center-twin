@@ -23,5 +23,5 @@ variable "passcode_hash" {
 variable "web_origins" {
   description = "Web pages allowed to call the API."
   type        = list(string)
-  default     = ["http://localhost:5173"]
+  default     = ["http://127.0.0.1:8000"]
 }

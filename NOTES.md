@@ -6,7 +6,7 @@ Read this before an interview. Each part has what it does, why we chose it, and 
 
 > "I built a simulated data center with 10 racks. Every rack reports its temperature every 10 seconds. If the cooling fails, my system spots the rising trend and warns before a rack reaches 32 °C. I can trigger the failure from a web page and watch it happen."
 
-If asked whether it is real: no, all readings are simulated. So far it runs on my Windows laptop, not on AWS. In my first cooling drill there, the warning came 2 minutes after the failure, with the hottest racks near 26 °C. After the repair, all warnings cleared in 60 seconds.
+If asked whether it is real: no, all readings are simulated. The backend has run on real AWS in Mumbai, while the simulator and the page ran on my laptop. In my first cooling drill, all on the laptop, the warning came 2 minutes after the failure, with the hottest racks near 26 °C. After the repair, all warnings cleared in 60 seconds. In the drill on AWS, the warning came after 2 minutes 30 seconds (the page rounded it to 3 minutes) and cleared 60 seconds after the repair. That is one run each, so don't say AWS made it slower.
 
 **Be careful with "cleared":** it means no rack was heading for 32 °C any more. Racks 1 to 3 were still near 27 °C and took longer to cool back to about 23 °C.
 
@@ -23,6 +23,12 @@ If asked whether it is real: no, all readings are simulated. So far it runs on m
 **What it does:** every 30 seconds it packs the readings into one batch, saves it to a small file on disk, then sends it. It marks the batch as done only when the backend answers "stored".
 
 **Why:** if the network drops, nothing is lost. Waiting batches go out later, oldest first.
+
+**It really happened:** in my run on AWS, batches 38 and 39 got no "stored" answer. They waited on disk and went out again with batch 40. At the end, all 60 batches were stored and none were waiting.
+
+**What was going on:** after batch 37, AWS heard nothing for almost 18 hours. Most likely my laptop went to sleep. The backend's event log recorded "hall offline" and then "hall back online". So say "60 batches, holding 30 minutes of simulated readings", not "a 30-minute run without a break".
+
+**A limit this showed:** after a long gap, the simulator hurries through the batches it missed. The backend stores them but doesn't check them for overheating, because they are too old to act on. To avoid it, keep the laptop awake during a run.
 
 **Say it:** "It works like an outbox. A message stays in the outbox until I know it arrived."
 
@@ -62,9 +68,9 @@ If asked whether it is real: no, all readings are simulated. So far it runs on m
 
 **Why the backend only gets a hash:** a hash can check a secret but cannot be turned back into it, so a leaked hash does not let anyone in.
 
-## 7. AWS setup files (`infra`), not used yet
+## 7. AWS setup files (`infra`)
 
-**What they will create:** four main things.
+**What they create:** four main things.
 
 | AWS service | Job | Why this one |
 | --- | --- | --- |
@@ -75,7 +81,23 @@ If asked whether it is real: no, all readings are simulated. So far it runs on m
 
 **Why Terraform:** the setup is written down in files, so I can create everything with one command and remove it with one command.
 
+**The commands (`tools/aws.py`):** `check` shows my plan and credit, `up` creates the backend, and `down` removes it. On real AWS, `down` removed all 18 items it had created. Both `up` and `down` show a list first and wait for me to type yes.
+
+**How I sign in:** `aws login` opens the browser and gives my laptop temporary credentials. No permanent key is saved, so there is no key to leak.
+
+**What it should cost:** about $0.07 for 40 hours of running, worked out from AWS's published Mumbai prices. This is an estimate, not a bill.
+
 **Why no IoT Core or SQS queue:** the gateway already keeps unsent batches on disk, which is the job a queue would do here. With many real devices, I would add them.
+
+## 8. What went wrong on the first real run
+
+These make good answers to "tell me about a problem you solved".
+
+**The plugin check failed.** Terraform keeps a lock file with a fingerprint of each plugin, so it can refuse one that was changed. Ours only had the Linux fingerprints and my laptop runs Windows. Adding the official Windows fingerprints fixed it.
+
+**AWS refused one of the 18 items.** Terraform works on several things at once. Creating a function's web address already adds the public permissions it needs, and our files added the same permissions separately. The two changes hit the same function together, and AWS allows one at a time. Running `up` again finished the job, because Terraform remembers what it already made. We then removed the duplicates, so a fresh copy creates 14 items instead of 18. The 14-item version has only been tested on a pretend AWS.
+
+**Say it:** "The retry fixed that run. Removing the duplicate permissions fixed the cause."
 
 ## Words to know
 

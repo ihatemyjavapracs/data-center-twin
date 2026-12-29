@@ -51,10 +51,11 @@ def run(halls, gateways, windows, clock=time.time, sleep=time.sleep, show=print,
         window += WINDOW
 
 
-def main():
+def main(address=None):
     parser = argparse.ArgumentParser(description="Simulated data center")
     parser.add_argument("--minutes", type=int, default=30, help="how long to run (default 30, most 240)")
-    parser.add_argument("--url", default="http://127.0.0.1:8000/ingest")
+    parser.add_argument("--url", default=address or "http://127.0.0.1:8000/ingest")
+    parser.add_argument("--aws", action="store_true", help="used by tools.demo: send to the backend on AWS")
     options = parser.parse_args()
     if not 1 <= options.minutes <= LONGEST_RUN:
         parser.error(f"--minutes must be between 1 and {LONGEST_RUN}")

@@ -163,6 +163,8 @@ resource "aws_lambda_function" "function" {
 # ---------------------------------------------------------------- web addresses
 
 # The addresses are public, so the code checks a secret on every request.
+# Terraform also adds the two public permissions a "NONE" address needs
+# (InvokeFunctionUrl and InvokeFunction), so we don't write them ourselves.
 resource "aws_lambda_function_url" "function" {
   for_each           = local.functions
   function_name      = aws_lambda_function.function[each.key].function_name
@@ -177,23 +179,4 @@ resource "aws_lambda_function_url" "function" {
       max_age       = 3600
     }
   }
-}
-
-# Since October 2025 a public function URL needs BOTH permissions below.
-resource "aws_lambda_permission" "url" {
-  for_each               = local.functions
-  statement_id           = "PublicUrl"
-  function_name          = aws_lambda_function.function[each.key].function_name
-  action                 = "lambda:InvokeFunctionUrl"
-  principal              = "*"
-  function_url_auth_type = "NONE"
-}
-
-resource "aws_lambda_permission" "invoke_through_url" {
-  for_each                 = local.functions
-  statement_id             = "PublicInvokeThroughUrlOnly"
-  function_name            = aws_lambda_function.function[each.key].function_name
-  action                   = "lambda:InvokeFunction"
-  principal                = "*"
-  invoked_via_function_url = true
 }

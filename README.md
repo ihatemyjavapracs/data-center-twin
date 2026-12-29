@@ -4,7 +4,7 @@ A small simulated data center you can watch in a browser. Press a button to fail
 
 ![The building with cooling unit 1 failed and a warning that four racks are heating up](docs/2-warning.png)
 
-**Status:** the 10-rack version runs on my Windows laptop. Nothing runs on AWS yet, so it costs nothing.
+**Status:** the 10-rack version works on my Windows laptop, and I have run it with its backend on real AWS in Mumbai. I removed the AWS part afterwards, so nothing is running there now.
 
 ## Run it on Windows
 
@@ -66,9 +66,51 @@ python -m venv .venv
 .venv\Scripts\python -m pytest -q
 ```
 
+## Put it on AWS
+
+It needs the AWS CLI and Terraform.
+
+```powershell
+aws login
+python -m tools.aws check
+python -m tools.aws up
+python -m tools.demo --aws
+python -m tools.aws down
+```
+
+`check` changes nothing. `up` creates the backend and `down` removes it. Both show a list and wait for you to type yes.
+
+### One run on real AWS
+
+On 28 December 2026 I ran the same cooling drill with the backend on AWS in Mumbai. The simulator, the gateway and the web page still ran on my laptop. The readings were simulated.
+
+| Measured in this run | Result |
+| --- | --- |
+| Failure to first warning | 2 minutes 30 seconds (the page rounds this to 3 minutes) |
+| Repair to all warnings cleared | 60 seconds |
+| Hottest rack printed by the simulator | 27.7 °C, below the 32 °C limit |
+| Batches sent (30 minutes of simulated readings) | 60 |
+| Batches the backend confirmed as stored | 60 |
+
+The laptop run took 2 minutes to warn and this one took 30 seconds longer. These are two single runs, so they don't show that AWS is slower. The rule checks every 30 seconds and needs two checks in a row, so small changes in the simulated temperatures can move the warning.
+
+![Cooling unit 1 failed, with racks 1, 2, 3 and 5 marked as heating up](docs/6-aws-warning.png)
+
+![Both cooling units running and every rack marked normal, 60 seconds after the repair](docs/7-aws-warnings-cleared.png)
+
+**This was not one continuous run.** The cooling drill finished first. After batch 37, AWS heard nothing for almost 18 hours: its event log shows the hall going offline at 2:21 AM on 28 December and coming back at 8:08 PM, India time. The likely cause is that my laptop went to sleep. When it came back, the simulator quickly caught up on the remaining batches.
+
+Batches 38 and 39 got no "stored" answer at first, so the gateway kept them on disk and sent them again with batch 40. In the end all 60 were stored.
+
+![Simulator output: stored stays at 37 while waiting rises to 2, then stored reaches 40 and waiting returns to 0. The last line says 60 of 60, stored 60, waiting 0](docs/8-aws-all-stored.png)
+
+**Removing it.** After the run, one command removed everything the project had created on AWS. Terraform reported 18 items destroyed.
+
+The Terraform files here create 14 items, not 18, because I later removed four duplicate permissions. That version has only been tested on a pretend AWS. [NOTES.md](NOTES.md) tells the story.
+
 ## Later
 
-These come after the small version works on AWS. Items marked "code ready" are written and tested on one computer, and switched off or not shown for now.
+Items marked "code ready" are written and tested on one computer, and switched off or not shown for now.
 
 - 200 racks in four halls (code ready: set `TWIN_SIZE` to `full`; the page still shows one hall)
 - Power and network failure drills (code ready, no buttons yet)
@@ -79,4 +121,3 @@ These come after the small version works on AWS. Items marked "code ready" are w
 - Automatic deployment from GitHub without stored keys
 - Recovery drill in a second region
 - Architecture page and cost estimates for 2,000 and 20,000 racks
-- Resume bullets, LinkedIn post, demo script and interview questions
